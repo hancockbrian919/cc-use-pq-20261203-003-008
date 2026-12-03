@@ -15,6 +15,14 @@ export function createKeyPair() {
   }
 }
 
+export function createSealKeyPair() {
+  const { privateKey, publicKey } = generateKeyPairSync('x25519')
+  return {
+    pem: privateKey.export({ format: 'pem', type: 'pkcs8' }),
+    publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
+  }
+}
+
 export function derivePublic(pem) {
   const key = createPublicKey(pem)
   if (key.asymmetricKeyType !== 'ed25519') {

@@ -1,11 +1,12 @@
 import { createPrivateKey, createPublicKey } from 'node:crypto'
 import {
-  ACTIONS, Fault, enumeration, identifier, integer, invalid, list, shape, text, unique,
+  ACTIONS, CROSS_ACTIONS, Fault, enumeration, identifier, integer, invalid, list, shape, text, unique,
 } from './contract.js'
 import { verifyEnvelope } from './wire.js'
 
 const MEMBER_STATES = ['active', 'return-only', 'suspended']
-const RETURN_ACTIONS = new Set(['return', 'shelve', 'inspect', 'status', 'receipt', 'activity'])
+const RETURN_ACTIONS = new Set(['return', 'shelve', 'inspect', 'status', 'receipt', 'activity',
+  'cross-return', 'cross-shelve', 'cross-status', 'cross-receipt', 'cross-activity'])
 
 function publicKey(value, field) {
   let key
@@ -29,8 +30,8 @@ function readKey(value) {
   if (Object.hasOwn(value, 'revokedAt')) {
     integer(value.revokedAt, 'key.revokedAt', value.notBefore)
   }
-  const actions = unique(list(value.actions, 'key.actions', ACTIONS.length).map(action =>
-    enumeration(action, 'key.actions', ACTIONS)), 'key.actions')
+  const actions = unique(list(value.actions, 'key.actions', ACTIONS.length + CROSS_ACTIONS.length)
+    .map(action => enumeration(action, 'key.actions', [...ACTIONS, ...CROSS_ACTIONS])), 'key.actions')
   if (actions.length === 0) {
     invalid('key.actions', '密钥需获准执行至少一种操作')
   }

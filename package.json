@@ -8,6 +8,8 @@
     "start": "node http/main.js",
     "test": "node --test",
     "build": "node tools/check.js",
-    "acceptance": "node tools/verify-service.js"
+    "acceptance": "node tools/verify-service.js",
+    "interlink-acceptance": "node tools/verify-interlink.js",
+    "interlink-demo": "node tools/interlink-demo.js"
   }
 }

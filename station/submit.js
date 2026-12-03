@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
-import { OPERATIONS, identifier } from '../federation/contract.js'
+import { OPERATIONS, CROSS_OPERATIONS, identifier } from '../federation/contract.js'
 import { decodeJson } from '../federation/json.js'
 import { RelayReplyError, StationClient } from './client.js'
 
@@ -19,7 +19,7 @@ async function parse() {
     throw new Error('请指定一个操作及 --settings、--key、--body')
   }
   const [action] = positionals
-  if (OPERATIONS.includes(action) && !values['message-id']) {
+  if ((OPERATIONS.includes(action) || CROSS_OPERATIONS.includes(action)) && !values['message-id']) {
     throw new Error('办理消息需要调用方指定 --message-id，以便补领回执')
   }
   if (values['message-id'] !== undefined) {

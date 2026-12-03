@@ -2,10 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { link, mkdir, open, readFile, readdir, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { Fault, OPERATIONS, identifier, readEnvelope, shape } from '../federation/contract.js'
+import {
+  Fault, OPERATIONS, CROSS_OPERATIONS, identifier, readEnvelope, shape,
+} from '../federation/contract.js'
 import { decodeJson } from '../federation/json.js'
 import { canonical, commandDigest, verifyResponse } from '../federation/wire.js'
 
+const WRITE_ACTIONS = [...OPERATIONS, ...CROSS_OPERATIONS]
 const MSG = /^([a-z][a-z0-9-]{1,47})\.intent\.json$/
 
 async function syncDirectory(directory) {
@@ -64,7 +67,7 @@ function validateIntent(intent, messageId, client) {
   if (intent.sender !== sender || intent.audience !== audience || intent.messageId !== messageId) {
     throw new Error('待发记录与当前馆站、接收范围或通信编号不一致')
   }
-  if (!OPERATIONS.includes(intent.action) || commandDigest(intent) !== intent.digest) {
+  if (!WRITE_ACTIONS.includes(intent.action) || commandDigest(intent) !== intent.digest) {
     throw new Error('待发记录的操作或摘要无效')
   }
   return intent
@@ -76,8 +79,10 @@ function mismatch() {
 
 function repeatedReceipt(result, intent) {
   const { transferId, copyId } = intent.body
-  if (!result || result.intentDigest !== intent.digest || result.action !== intent.action || result.copyId !== copyId
-      || result.transferId !== transferId || result.revision !== intent.body.expectedRevision + 1) {
+  if (!result || result.intentDigest !== intent.digest || result.action !== intent.action
+      || result.transferId !== transferId
+      || (copyId !== undefined && result.copyId !== copyId)
+      || result.revision !== intent.body.expectedRevision + 1) {
     throw new Error('补领回执与待发记录的办理内容不一致')
   }
   return result
@@ -133,8 +138,8 @@ export class Outbox {
   }
 
   async stage(action, body, id) {
-    if (!OPERATIONS.includes(action)) {
-      throw new Error('只有改变复本状态的消息进入待发目录')
+    if (!WRITE_ACTIONS.includes(action)) {
+      throw new Error('只有改变复本或跨联盟调书状态的消息进入待发目录')
     }
     const name = this.intentName(id)
     const envelope = this.client.envelope(action, body, id)

@@ -7,6 +7,7 @@ import { createRelay } from './server.js'
 async function main() {
   const { values } = parseArgs({ options: {
     directory: { type: 'string' },
+    agreement: { type: 'string' },
     database: { type: 'string', default: 'state/custody.sqlite' },
     'relay-key': { type: 'string' },
     'relay-key-id': { type: 'string' },
@@ -27,15 +28,16 @@ async function main() {
   }
   process.umask(0o077)
   const database = resolve(values.database)
-  const [config, relayPrivateKey, tls] = await Promise.all([
+  const [config, relayPrivateKey, agreementConfig, tls] = await Promise.all([
     readFile(values.directory).then(decodeJson),
     readFile(values['relay-key']),
+    values.agreement ? readFile(values.agreement).then(decodeJson) : null,
     values['tls-key'] && Promise.all([readFile(values['tls-key']), readFile(values['tls-cert'])])
       .then(([key, cert]) => ({ key, cert })),
   ])
   await mkdir(dirname(database), { recursive: true, mode: 0o700 })
   const relay = createRelay({
-    config, relayKeyId: values['relay-key-id'], relayPrivateKey, database, tls,
+    config, relayKeyId: values['relay-key-id'], relayPrivateKey, database, tls, agreementConfig,
   })
   let address
   try {

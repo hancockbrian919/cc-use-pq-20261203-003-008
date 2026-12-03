@@ -109,9 +109,47 @@ export const FINDINGS = Object.freeze(['intact', 'repaired', 'unsafe'])
 export const OPERATIONS = Object.freeze(['dispatch', 'receive', 'return', 'shelve', 'inspect'])
 export const ACTIONS = Object.freeze([...OPERATIONS, 'status', 'receipt', 'activity'])
 
+export const CROSS_OPERATIONS = Object.freeze(['cross-dispatch', 'cross-receive', 'cross-return', 'cross-shelve'])
+export const CROSS_READS = Object.freeze(['cross-status', 'cross-receipt', 'cross-activity'])
+export const CROSS_ACTIONS = Object.freeze([...CROSS_OPERATIONS, ...CROSS_READS])
+
 const envelopes = ['version', 'audience', 'sender', 'keyId', 'sentAt', 'messageId', 'action', 'body']
 const refFields = ['copyId', 'expectedRevision']
 const transferFields = [...refFields, 'transferId']
+
+function crossRouteBody(action, body) {
+  if (action === 'cross-dispatch') {
+    shape(body, 'body', ['copyId', 'transferId', 'routeId', 'expectedRevision'])
+    identifier(body.copyId, 'body.copyId')
+  } else if (action === 'cross-status') {
+    shape(body, 'body', ['transferId', 'routeId'])
+  } else if (action === 'cross-receipt') {
+    shape(body, 'body', ['messageId'])
+    identifier(body.messageId, 'body.messageId')
+  } else if (action === 'cross-activity') {
+    shape(body, 'body', ['after', 'limit'], ['transferId', 'routeId'])
+    integer(body.after, 'body.after')
+    integer(body.limit, 'body.limit', 1, 100)
+    if (Object.hasOwn(body, 'transferId') !== Object.hasOwn(body, 'routeId')) {
+      invalid('body', '按调书过滤活动时需同时给出 transferId 与 routeId')
+    }
+  } else {
+    shape(body, 'body', ['transferId', 'routeId', 'expectedRevision'],
+      action === 'cross-return' ? ['condition'] : [])
+    if (action === 'cross-return' && Object.hasOwn(body, 'condition')) {
+      enumeration(body.condition, 'body.condition', ['intact', 'review'])
+    }
+  }
+  if (body.transferId !== undefined) {
+    identifier(body.transferId, 'body.transferId')
+  }
+  if (body.routeId !== undefined) {
+    identifier(body.routeId, 'body.routeId')
+  }
+  if (body.expectedRevision !== undefined) {
+    integer(body.expectedRevision, 'body.expectedRevision')
+  }
+}
 
 function readingBody(action, body) {
   switch (action) {
@@ -166,9 +204,11 @@ export function readEnvelope(value) {
   identifier(value.keyId, 'keyId')
   identifier(value.messageId, 'messageId')
   integer(value.sentAt, 'sentAt', 0, 8_640_000_000_000_000)
-  enumeration(value.action, 'action', ACTIONS)
+  enumeration(value.action, 'action', [...ACTIONS, ...CROSS_ACTIONS])
   if (OPERATIONS.includes(value.action)) {
     transferBody(value.action, value.body)
+  } else if (CROSS_ACTIONS.includes(value.action)) {
+    crossRouteBody(value.action, value.body)
   } else {
     readingBody(value.action, value.body)
   }

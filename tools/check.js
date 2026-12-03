@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const directories = ['exchange', 'federation', 'http', 'register', 'tests', 'tools', 'station']
+const directories = ['exchange', 'federation', 'http', 'interlink', 'register', 'tests', 'tools', 'station']
 
 function check(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {

@@ -4,7 +4,12 @@ import { Fault } from '../federation/contract.js'
 import { readDirectory, readRelayKey } from '../federation/directory.js'
 import { decodeJson } from '../federation/json.js'
 import { receiver } from '../exchange/receiver.js'
+import { crossReceiver } from '../exchange/cross-receiver.js'
 import { Register } from '../register/store.js'
+import { CrossRegister } from '../register/cross-store.js'
+import { readAgreement } from '../interlink/agreement.js'
+import { Interlink } from '../interlink/processor.js'
+import { CROSS_ACTIONS } from '../federation/contract.js'
 
 const MAX_REQUEST_BYTES = 8192
 const MEDIA_TYPE = /^application\/json(?:\s*;\s*charset=utf-8)?$/i
@@ -96,7 +101,7 @@ function respond(response, status, body, extra = {}) {
   response.end(bytes)
 }
 
-function handle(receive, log) {
+function handle(receive, interlinkHandlers, log) {
   return async (request, response) => {
     try {
       if (request.url === '/health') {
@@ -105,6 +110,21 @@ function handle(receive, log) {
           return
         }
         respond(response, 200, { status: 'running' })
+        return
+      }
+      if (request.url === '/v1/interlink') {
+        if (!interlinkHandlers) {
+          respond(response, 404, { error: { code: 'INTERLINK_DISABLED' } }, { connection: 'close' })
+          return
+        }
+        if (request.method !== 'POST') {
+          respond(response, 405, { error: { code: 'METHOD' } }, { allow: 'POST', connection: 'close' })
+          return
+        }
+        const length = contentLength(request)
+        const payload = decodeJson(await readBody(request, length))
+        const result = await interlinkHandlers.notice(payload)
+        respond(response, 200, { status: 200, result })
         return
       }
       if (request.url !== '/v1/messages') {
@@ -117,7 +137,13 @@ function handle(receive, log) {
       }
       const length = contentLength(request)
       const payload = decodeJson(await readBody(request, length))
-      const result = receive(payload)
+      const isCross = CROSS_ACTIONS.includes(payload.action)
+      if (isCross && !interlinkHandlers) {
+        respond(response, 404, { error: { code: 'INTERLINK_DISABLED', message: '本接力站未开通跨联盟协定' } },
+          { connection: 'close' })
+        return
+      }
+      const result = await (isCross ? interlinkHandlers.member : receive)(payload)
       respond(response, result.status, result.body)
     } catch (error) {
       if (error instanceof Fault) {
@@ -137,11 +163,22 @@ function rejectExpectation(request, response) {
   respond(response, 417, { error: { code: 'EXPECTATION' } }, { connection: 'close' })
 }
 
-export function createRelay({ config, relayKeyId, relayPrivateKey, database, tls,
+export function createRelay({ config, relayKeyId, relayPrivateKey, database, tls, agreementConfig,
   clock = Date.now, log = event => process.stderr.write(JSON.stringify(event) + '\n') }) {
   const directory = readDirectory(config)
   const relay = readRelayKey(relayKeyId, relayPrivateKey, directory)
   const register = new Register(database, directory, config)
+  let interlink = null
+  let crossRegister = null
+  if (agreementConfig) {
+    const agreement = readAgreement(agreementConfig)
+    if (agreement.self.relayKeyId !== relay.keyId) {
+      register.close()
+      throw new Error('跨联盟协定中的本接力站标识与运行签名键不一致')
+    }
+    crossRegister = new CrossRegister(register.db, register.sql, agreement, clock)
+    interlink = new Interlink({ agreement, relay, crossRegister, clock, log })
+  }
   const options = {
     maxHeaderSize: 8192,
     headersTimeout: 5000,
@@ -149,7 +186,16 @@ export function createRelay({ config, relayKeyId, relayPrivateKey, database, tls
     keepAliveTimeout: 2000,
     connectionsCheckingInterval: 1000,
   }
-  const listener = handle(receiver(directory, relay, register, clock), log)
+  const listener = handle(
+    receiver(directory, relay, register, clock),
+    interlink
+      ? {
+          member: crossReceiver(directory, relay, crossRegister, interlink, clock),
+          notice: payload => interlink.handleIncoming(payload),
+        }
+      : null,
+    log,
+  )
   let server
   try {
     server = tls
@@ -167,7 +213,12 @@ export function createRelay({ config, relayKeyId, relayPrivateKey, database, tls
   let closed = false
   return {
     server,
+    register,
+    interlink,
     check: () => register.check(),
+    crossCheck: () => crossRegister?.check?.() ?? null,
+    flush: () => interlink?.flush() ?? [],
+    setBlocked: (federation, blocked) => interlink?.setBlocked(federation, blocked),
     listen({ host = '127.0.0.1', port = 0 } = {}) {
       if (!tls && !['127.0.0.1', '::1'].includes(host)) {
         throw new Error('非回环地址必须启用 TLS')
@@ -191,6 +242,7 @@ export function createRelay({ config, relayKeyId, relayPrivateKey, database, tls
           await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
         }
       } finally {
+        interlink?.close()
         register.close()
       }
     },
